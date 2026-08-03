@@ -1,0 +1,4 @@
+include README.rst
+include LICENSE
+include CHANGELOG.rst
+recursive-include pretix_epay/locale *.po *.mo

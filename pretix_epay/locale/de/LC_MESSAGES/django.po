@@ -1,0 +1,53 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: pretix-epay 0.1.0\n"
+"Report-Msgid-Bugs-To: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: de\n"
+
+msgid "Point of Sale ID"
+msgstr "Point-of-Sale-ID"
+
+msgid "You can find this in your epay.eu backoffice under Settings > Points of Sale."
+msgstr "Du findest dies in deinem epay.eu-Backoffice unter Einstellungen > Points of Sale."
+
+msgid "API key"
+msgstr "API-Schlüssel"
+
+msgid "We could not reach epay.eu to start your payment. Please try again in a moment."
+msgstr "epay.eu konnte nicht erreicht werden, um die Zahlung zu starten. Bitte versuche es gleich noch einmal."
+
+msgid "epay.eu returned an unexpected response. Please try again."
+msgstr "epay.eu hat eine unerwartete Antwort geliefert. Bitte versuche es erneut."
+
+msgid "This payment cannot be refunded automatically because no epay.eu transaction ID was recorded for it yet."
+msgstr "Diese Zahlung kann nicht automatisch erstattet werden, da noch keine epay.eu-Transaktions-ID dafür hinterlegt ist."
+
+msgid "The refund could not be processed by epay.eu."
+msgstr "Die Erstattung konnte von epay.eu nicht verarbeitet werden."
+
+msgid "epay.eu session"
+msgstr "epay.eu-Sitzung"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "epay.eu (card payment, Apple Pay, Google Pay)"
+msgstr "epay.eu (Kartenzahlung, Apple Pay, Google Pay)"
+
+msgid "Card payment, Apple Pay, Google Pay (via epay.eu)"
+msgstr "Kartenzahlung, Apple Pay, Google Pay (via epay.eu)"
+
+msgid "After placing your order, you will be redirected securely to epay.eu to complete your payment via card, Apple Pay, or Google Pay."
+msgstr "Nach der Bestellung wirst du sicher zu epay.eu weitergeleitet, um deine Zahlung per Karte, Apple Pay oder Google Pay abzuschließen."
+
+msgid "You will be redirected to epay.eu to complete your payment after confirming your order."
+msgstr "Du wirst nach der Bestätigung zu epay.eu weitergeleitet, um deine Zahlung abzuschließen."
+
+msgid "We are waiting for confirmation from epay.eu. This can take a few moments."
+msgstr "Wir warten auf die Bestätigung von epay.eu. Das kann einen Moment dauern."
+
+msgid "epay.eu payment provider for pretix: Accepts card payments, Apple Pay, and Google Pay via the epay.eu Checkout page. Payments are confirmed automatically via webhook, and refunds can be triggered directly from the pretix backend without needing the epay.eu portal."
+msgstr "epay.eu-Zahlungsanbieter für pretix: Ermöglicht Kartenzahlung, Apple Pay und Google Pay über die epay.eu-Checkout-Seite. Zahlungen werden automatisch per Webhook bestätigt, Rückerstattungen lassen sich direkt aus dem pretix-Backend heraus auslösen — ohne Umweg über das epay.eu-Portal."
