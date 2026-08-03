@@ -30,8 +30,54 @@ Requirements
 Installation
 ------------
 
-Self-hosted / Docker
-^^^^^^^^^^^^^^^^^^^^^
+Manual installation (no Docker)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+If pretix runs as a `manual small-scale deployment
+<https://docs.pretix.eu/self-hosting/installation/manual_smallscale/>`_
+(a Python virtualenv managed by systemd, no Docker involved), plugin
+installation follows the same pattern pretix itself documents for any
+other plugin — plain ``pip``, no container build step needed:
+
+.. code-block:: bash
+
+   sudo -u pretix -s
+   source /var/pretix/venv/bin/activate
+
+   # From a local checkout:
+   (venv)$ pip3 install /path/to/pretix-epay
+   # ...or straight from GitHub, once pushed:
+   (venv)$ pip3 install "git+https://github.com/byteserv/pretix-epay.git#egg=pretix-epay"
+
+   (venv)$ python -m pretix migrate    # no-op for this plugin (no DB models), but harmless / standard practice
+   (venv)$ python -m pretix rebuild    # rebuilds static files
+   exit
+
+   sudo systemctl restart pretix-web pretix-worker
+
+The webhook (see *Configuration* below) needs the ``EPAY_WEBHOOK_TOKEN``
+environment variable to be visible to the **pretix-web** process (it is
+read directly in the request handler, not by the background worker).
+Add it to ``/etc/systemd/system/pretix-web.service``:
+
+.. code-block:: ini
+
+   [Service]
+   ...
+   Environment="EPAY_WEBHOOK_TOKEN=Bearer xxxxxxxx"
+
+Then:
+
+.. code-block:: bash
+
+   sudo systemctl daemon-reload
+   sudo systemctl restart pretix-web
+
+(``pretix-worker`` doesn't need this variable — only the web process
+handles the webhook request.)
+
+Docker
+^^^^^^
 
 If you run pretix via the official ``pretix/standalone`` Docker image,
 you cannot install plugins into a running container — you build a small
@@ -58,13 +104,9 @@ this custom image instead of ``pretix/standalone:stable``, then:
    docker compose build --no-cache
    docker compose up -d
 
-Plain virtualenv install
-^^^^^^^^^^^^^^^^^^^^^^^^^
-
-.. code-block:: bash
-
-   pip install /path/to/pretix-epay
-   # restart your pretix web/worker processes
+Here, the ``EPAY_WEBHOOK_TOKEN`` variable goes into the ``pretix``
+service's ``environment:`` block in ``docker-compose.yml`` instead of a
+systemd unit file.
 
 Configuration
 --------------
@@ -94,13 +136,8 @@ event automatically — the specific payment is identified from the
 2. Copy the **complete** value, including its scheme
    (e.g. ``Bearer xxxxxxxx`` or ``Basic xxxxxxxx``).
 3. Set it as the ``EPAY_WEBHOOK_TOKEN`` environment variable for your
-   pretix web process (see ``docker-compose.yml``):
-
-   .. code-block:: yaml
-
-      environment:
-        EPAY_WEBHOOK_TOKEN: "Bearer xxxxxxxx"
-
+   pretix web process — see the *systemd* or *Docker* instructions
+   above, depending on how you installed the plugin.
 4. The webhook endpoint itself is:
    ``https://YOUR-DOMAIN/_epay/webhook/``
 
