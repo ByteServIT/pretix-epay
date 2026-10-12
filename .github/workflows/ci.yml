@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Reused by release.yml, so a release always runs the full pipeline on the
+  # tagged commit and publishes exactly the artifacts built here.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+      - run: pip install pre-commit
+      - run: pre-commit run --all-files --show-diff-on-failure
+
+  test:
+    name: Test (Python ${{ matrix.python }}, pretix ${{ matrix.pretix }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest supported combination -- keep in sync with
+          # PretixPluginMeta.compatibility and requires-python.
+          - python: "3.10"
+            pretix: "2024.5.*"
+          - python: "3.12"
+            pretix: latest
+          - python: "3.13"
+            pretix: latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install pretix ${{ matrix.pretix }}
+        env:
+          PRETIX: ${{ matrix.pretix }}
+        run: |
+          if [ "$PRETIX" = "latest" ]; then
+            pip install pretix
+          else
+            pip install "pretix==$PRETIX"
+          fi
+      - name: Install plugin
+        run: pip install -e ".[dev]"
+      - name: Run tests
+        run: pytest --cov --cov-report=term --cov-report=xml
+
+  package:
+    name: Build package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install build twine
+      - run: python -m build
+      - run: twine check --strict dist/*
+      - name: Smoke-test the wheel
+        # Without pretix: only checks what packaging can break -- the shipped
+        # translations and the pretix plugin entry point.
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install dist/*.whl
+          cd /tmp
+          /tmp/smoke/bin/python - <<'EOF'
+          from importlib.metadata import entry_points
+          from importlib.resources import files
+
+          import pretix_epay
+
+          print("version", pretix_epay.__version__)
+          assert (files("pretix_epay") / "locale/de/LC_MESSAGES/django.mo").is_file()
+          eps = {ep.name: ep.value for ep in entry_points(group="pretix.plugin")}
+          assert eps == {"pretix_epay": "pretix_epay:PretixPluginMeta"}, eps
+          EOF
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
