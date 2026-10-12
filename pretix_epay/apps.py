@@ -1,11 +1,11 @@
 from django.utils.translation import gettext_lazy
 
+from . import __version__
+
 try:
     from pretix.base.plugins import PluginConfig
-except ImportError:
-    raise RuntimeError("Please use pretix 2024.1 or above to run this plugin!")
-
-__version__ = "0.1.0"
+except ImportError as e:
+    raise RuntimeError("Please use pretix 2024.5 or above to run this plugin!") from e
 
 
 class PluginApp(PluginConfig):
@@ -37,7 +37,9 @@ class PluginApp(PluginConfig):
         visible = True
         version = __version__
         category = "PAYMENT"
-        compatibility = "pretix>=2024.1.0"
+        # 2024.5.0 ist die erste pretix-Version mit Order.tagged_secret(),
+        # das payment.py und views.py fuer die Ruecksprung-URL brauchen.
+        compatibility = "pretix>=2024.5.0"
 
     def ready(self):
         from . import signals  # NOQA

@@ -11,9 +11,9 @@ from django.http import (
 )
 from django.shortcuts import get_object_or_404, redirect
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
 from django_scopes import scopes_disabled
-
-from pretix.base.models import Order, OrderPayment
+from pretix.base.models import Order, OrderPayment, Quota
 from pretix.multidomain.urlreverse import eventreverse
 
 logger = logging.getLogger("pretix_epay")
@@ -21,7 +21,7 @@ logger = logging.getLogger("pretix_epay")
 
 def _expected_authorization_header():
     # EIN globales Secret fuer die gesamte Instanz, gesetzt per
-    # Umgebungsvariable (siehe docker-compose.yml). So muss der Webhook nur
+    # Umgebungsvariable (siehe README, "Configuration"). So muss der Webhook nur
     # einmal im epay.eu-Portal angelegt werden, nicht pro Event.
     #
     # WICHTIG (laut docs.epay.eu/build-and-go-live/handle-payment-results):
@@ -36,11 +36,12 @@ def _expected_authorization_header():
 def _fingerprint(value: str) -> str:
     # Zeigt nur Laenge + erste/letzte 3 Zeichen, damit man beim Debuggen
     # zwei Werte vergleichen kann, ohne das Secret komplett ins Log zu
-    # schreiben.
+    # schreiben. Bei kurzen Werten wuerden Anfang + Ende schon fast den
+    # ganzen Wert verraten, deshalb dort nur die Laenge.
     if not value:
         return "(leer)"
     if len(value) <= 8:
-        return f"len={len(value)} value={value!r}"
+        return f"len={len(value)}"
     return f"len={len(value)} start={value[:3]!r} end={value[-3:]!r}"
 
 
@@ -53,12 +54,17 @@ def _lookup_payment(reference: str):
     except (TypeError, ValueError):
         return None
 
-    return OrderPayment.objects.filter(
-        pk=payment_id
-    ).select_related("order", "order__event").first()
+    # Nur Zahlungen dieses Providers -- sonst koennte ein Webhook ueber die
+    # pk z.B. eine Vorkasse-Zahlung eines ganz anderen Events bestaetigen.
+    return (
+        OrderPayment.objects.filter(pk=payment_id, provider="epay")
+        .select_related("order", "order__event")
+        .first()
+    )
 
 
 @csrf_exempt
+@require_POST
 @scopes_disabled()
 def webhook(request, *args, **kwargs):
     # WICHTIG: pretix nutzt django-scopes, das alle Queries auf Modellen wie
@@ -71,9 +77,6 @@ def webhook(request, *args, **kwargs):
     # Queries ausfuehren) mit demselben ScopeError fehl. Exakt so macht es
     # auch pretix' eigener PayPal2-Webhook (@scopes_disabled() auf der
     # kompletten View-Funktion).
-    if request.method != "POST":
-        return HttpResponseBadRequest("POST required")
-
     expected = _expected_authorization_header()
     auth_header = request.headers.get("Authorization", "")
 
@@ -83,7 +86,8 @@ def webhook(request, *args, **kwargs):
         logger.warning(
             "epay.eu webhook: invalid or missing Authorization header. "
             "Empfangen: %s. Erwartet (EPAY_WEBHOOK_TOKEN): %s.",
-            _fingerprint(auth_header), _fingerprint(expected),
+            _fingerprint(auth_header),
+            _fingerprint(expected),
         )
         return HttpResponseForbidden("invalid token")
 
@@ -91,11 +95,18 @@ def webhook(request, *args, **kwargs):
         payload = json.loads(request.body.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         return HttpResponseBadRequest("invalid payload")
+    if not isinstance(payload, dict):
+        return HttpResponseBadRequest("invalid payload")
 
     # Laut docs.epay.eu/build-and-go-live/handle-payment-results enthaelt
     # der Webhook-Payload die Top-Level-Objekte "session" und "transaction".
     # session.state kennt nur PENDING | PROCESSING | COMPLETED | EXPIRED.
-    session = payload.get("session", {})
+    # "or {}" statt Default-Wert: ein vorhandener Key mit Wert null (z.B.
+    # "transaction": null, solange noch kein Zahlungsversuch stattfand)
+    # wuerde sonst None liefern und weiter unten crashen.
+    session = payload.get("session") or {}
+    if not isinstance(session, dict):
+        return HttpResponseBadRequest("invalid payload")
     reference = session.get("reference")
     state = session.get("state")
 
@@ -119,7 +130,9 @@ def webhook(request, *args, **kwargs):
     # Die Transaction-ID existiert erst, sobald tatsaechlich ein
     # Zahlungsversuch stattgefunden hat -- deshalb speichern wir sie hier
     # aus dem Webhook-Payload, sobald sie verfuegbar ist.
-    transaction = payload.get("transaction", {})
+    transaction = payload.get("transaction") or {}
+    if not isinstance(transaction, dict):
+        transaction = {}
 
     info = payment.info_data or {}
     info["state"] = state
@@ -136,10 +149,19 @@ def webhook(request, *args, **kwargs):
         ):
             try:
                 payment.confirm()
-            except Exception:
-                logger.exception("epay.eu webhook: could not confirm payment %s", payment.full_id)
-                # 200 trotzdem senden, sonst schickt epay.eu endlos erneut,
-                # während der eigentliche Fehler bei uns liegt (z. B. Quota).
+            except Quota.QuotaExceededException:
+                # confirm() hat die Zahlung zu diesem Zeitpunkt bereits als
+                # bestaetigt gespeichert, nur die Bestellung konnte mangels
+                # Kontingent nicht auf "bezahlt" gesetzt werden. Das muss ein
+                # Mensch im Backend loesen -- ein Retry durch epay.eu wuerde
+                # daran nichts aendern, deshalb trotzdem 200. Alle anderen
+                # Exceptions fuehren bewusst zu einem 500, damit epay.eu den
+                # Webhook erneut zustellt und keine Zahlung still verloren geht.
+                logger.warning(
+                    "epay.eu webhook: payment %s confirmed, but order could not be "
+                    "marked as paid (quota exceeded)",
+                    payment.full_id,
+                )
     elif state == "EXPIRED":
         # Das ist der einzige dokumentierte "endgueltig gescheitert"-Status
         # auf Session-Ebene. Feingranularere Infos zu einzelnen
@@ -147,8 +169,16 @@ def webhook(request, *args, **kwargs):
         # hier aber bewusst nicht als Grund zum Fail-Markieren genutzt, da
         # die Session bei erlaubten weiteren Versuchen (maxAttempts) noch
         # aktiv bleiben kann.
-        if payment.state == OrderPayment.PAYMENT_STATE_PENDING:
-            payment.fail(info={"epay_state": state})
+        #
+        # Zahlungen dieses Plugins stehen waehrend des Checkouts auf
+        # "created" (execute_payment setzt nie "pending") -- beide Zustaende
+        # muessen hier abgedeckt sein, sonst bleibt eine abgelaufene Zahlung
+        # fuer immer offen.
+        if payment.state in (
+            OrderPayment.PAYMENT_STATE_CREATED,
+            OrderPayment.PAYMENT_STATE_PENDING,
+        ):
+            payment.fail(info={**info, "epay_state": state})
 
     return HttpResponse(status=200)
 
