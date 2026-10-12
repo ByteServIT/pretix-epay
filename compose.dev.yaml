@@ -1,0 +1,15 @@
+# Development environment only -- see CONTRIBUTING.rst.
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+      args:
+        PRETIX_VERSION: ${PRETIX_VERSION:-}
+        PYTHON_VERSION: ${PYTHON_VERSION:-3.12}
+    volumes:
+      - .:/src
+    working_dir: /src
+    environment:
+      # Don't litter the mounted checkout with (root-owned) __pycache__ dirs.
+      PYTHONDONTWRITEBYTECODE: "1"

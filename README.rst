@@ -1,11 +1,19 @@
 pretix-epay
 ===========
 
+.. image:: https://github.com/ByteServIT/pretix-epay/actions/workflows/ci.yml/badge.svg
+   :target: https://github.com/ByteServIT/pretix-epay/actions/workflows/ci.yml
+   :alt: CI
+
+.. image:: https://img.shields.io/pypi/v/pretix-epay.svg
+   :target: https://pypi.org/project/pretix-epay/
+   :alt: PyPI
+
 A `pretix <https://pretix.eu>`_ plugin that adds
 `epay.eu <https://epay.eu>`_ as a payment provider, accepting card
 payments, Apple Pay, and Google Pay through the epay.eu Checkout page.
 
-Maintained by `ByteServ <https://github.com/byteserv>`_.
+Maintained by `ByteServ <https://github.com/ByteServIT>`_.
 
 Features
 --------
@@ -22,9 +30,9 @@ Features
 Requirements
 ------------
 
-* pretix >= 2024.1.0
-* Python >= 3.10 (tested with the Python 3.13 base used by
-  ``pretix/standalone``)
+* pretix >= 2024.5.0
+* Python >= 3.10 (CI tests Python 3.10 with pretix 2024.5, and
+  Python 3.12/3.13 with the latest pretix release)
 * An epay.eu merchant account with at least one Point of Sale configured
 
 Installation
@@ -44,10 +52,12 @@ other plugin — plain ``pip``, no container build step needed:
    sudo -u pretix -s
    source /var/pretix/venv/bin/activate
 
-   # From a local checkout:
+   # From PyPI:
+   (venv)$ pip3 install pretix-epay
+   # ...or from a local checkout:
    (venv)$ pip3 install /path/to/pretix-epay
-   # ...or straight from GitHub, once pushed:
-   (venv)$ pip3 install "git+https://github.com/byteserv/pretix-epay.git#egg=pretix-epay"
+   # ...or straight from GitHub:
+   (venv)$ pip3 install "pretix-epay @ git+https://github.com/ByteServIT/pretix-epay.git"
 
    (venv)$ python -m pretix migrate    # no-op for this plugin (no DB models), but harmless / standard practice
    (venv)$ python -m pretix rebuild    # rebuilds static files
@@ -89,7 +99,7 @@ custom image on top of it instead:
 
    USER root
    COPY pretix-epay /pretix-epay
-   RUN pip3 install /pretix-epay && \\
+   RUN pip3 install /pretix-epay && \
        rm -rf ~/.cache/pip
 
    USER pretixuser
@@ -158,7 +168,7 @@ A few design decisions that aren't obvious from the code alone:
   epay.eu the payment's Django primary key (``payment.pk``) as the
   ``reference`` — a plain integer, globally unique, and trivially valid
   against epay.eu's ``reference`` validation regex
-  (``^[a-zA-Z0-9\\-]{1,36}$``).
+  (``^[a-zA-Z0-9\-]{1,36}$``).
 * **``@scopes_disabled()`` on the webhook view.** pretix uses
   ``django-scopes`` to scope most queries to an active organizer, for
   multi-tenant safety. Since the global webhook doesn't know the
@@ -183,31 +193,21 @@ A few design decisions that aren't obvious from the code alone:
 Known limitations
 -------------------
 
-* Assumes 2 decimal places for all currencies when converting to minor
-  units. Zero- or three-decimal currencies (e.g. JPY, BHD) would need
-  adjustment in ``_amount_to_minor_units``.
+* Amounts are converted to minor units using pretix's own list of
+  currency decimal places, so zero-decimal currencies (e.g. JPY) are
+  handled correctly. pretix has no notion of three-decimal currencies
+  (e.g. BHD, KWD) and treats them as two-decimal; these are not supported.
 * Does not yet handle refunds initiated directly in the epay.eu
   backoffice (i.e. there's no webhook handling for externally-triggered
   refund events) — refunds must go through the pretix backend to be
   reflected in pretix.
-* No automated test suite yet.
 
 Development
 -----------
 
-.. code-block:: bash
-
-   git clone https://github.com/byteserv/pretix-epay.git
-   cd pretix-epay
-   pip install -e .
-
-Translations live in ``pretix_epay/locale/de/LC_MESSAGES/django.po``. If
-you edit the ``.po`` file, recompile it with:
-
-.. code-block:: bash
-
-   msgfmt pretix_epay/locale/de/LC_MESSAGES/django.po \\
-       -o pretix_epay/locale/de/LC_MESSAGES/django.mo
+See `CONTRIBUTING.rst
+<https://github.com/ByteServIT/pretix-epay/blob/main/CONTRIBUTING.rst>`_ for the local setup (native or
+Docker), running the tests, translations, and the release process.
 
 License
 -------
