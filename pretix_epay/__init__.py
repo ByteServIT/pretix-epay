@@ -5,4 +5,8 @@
 # Django sie nicht und faellt still auf eine leere Standard-AppConfig ohne
 # PretixPluginMeta zurueck -- das Plugin taucht dann nirgendwo in der
 # Plugin-Liste auf, ganz ohne Fehlermeldung.
-default_app_config = "pretix_epay.apps.PluginApp"
+
+# Einzige Quelle der Versionsnummer: pyproject.toml liest sie von hier
+# (tool.setuptools.dynamic), apps.py ebenso. Der Release-Workflow prueft,
+# dass das Git-Tag (vX.Y.Z) exakt dazu passt.
+__version__ = "0.1.0"

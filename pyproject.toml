@@ -1,0 +1,94 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pretix-epay"
+dynamic = ["version"]
+description = "pretix payment provider plugin for epay.eu (card payment, Apple Pay, Google Pay)"
+readme = "README.rst"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "ByteServ" }]
+keywords = ["pretix", "epay", "payment", "apple pay", "google pay"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: Django",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Office/Business :: Financial :: Point-Of-Sale",
+]
+# pretix selbst steht bewusst NICHT in den Abhaengigkeiten: das Plugin wird
+# in eine bestehende pretix-Installation installiert, und pip soll dabei
+# niemals pretix up- oder downgraden. Die unterstuetzte Mindestversion steht
+# in apps.py (PretixPluginMeta.compatibility).
+dependencies = ["requests"]
+
+[project.optional-dependencies]
+# Werkzeuge fuer Tests und Entwicklung; pretix muss zusaetzlich installiert
+# werden (siehe CONTRIBUTING.rst). ruff kommt ueber pre-commit, die Version
+# ist in .pre-commit-config.yaml gepinnt.
+dev = [
+    "pytest",
+    "pytest-django",
+    "pytest-cov",
+    "responses",
+    "pre-commit",
+    "build",
+    "twine",
+]
+
+[project.urls]
+Homepage = "https://github.com/ByteServIT/pretix-epay"
+Repository = "https://github.com/ByteServIT/pretix-epay"
+Changelog = "https://github.com/ByteServIT/pretix-epay/blob/main/CHANGELOG.rst"
+Issues = "https://github.com/ByteServIT/pretix-epay/issues"
+
+[project.entry-points."pretix.plugin"]
+pretix_epay = "pretix_epay:PretixPluginMeta"
+
+[tool.setuptools.dynamic]
+version = { attr = "pretix_epay.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["pretix_epay*"]
+
+# Kein Custom-Build-Schritt fuer "compilemessages": die .mo-Datei liegt
+# fertig kompiliert im Repo. tests/test_translations.py stellt sicher, dass
+# sie zur .po passt.
+[tool.setuptools.package-data]
+pretix_epay = ["locale/*/LC_MESSAGES/*.mo", "locale/*/LC_MESSAGES/*.po"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "pretix.testutils.settings"
+testpaths = ["tests"]
+addopts = "--strict-markers"
+
+[tool.coverage.run]
+source = ["pretix_epay"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+    "DJ",  # flake8-django
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["pretix_epay"]

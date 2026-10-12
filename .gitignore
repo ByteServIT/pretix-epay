@@ -11,3 +11,11 @@ venv/
 .vscode/
 *.swp
 .DS_Store
+
+# Test & tooling artifacts
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/

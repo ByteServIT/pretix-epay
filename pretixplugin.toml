@@ -1,0 +1,4 @@
+[plugin]
+package = "pretix-epay"
+modules = ["pretix_epay"]
+marketplace_name = "epay"

@@ -1,4 +1,6 @@
 include README.rst
 include LICENSE
 include CHANGELOG.rst
+include CONTRIBUTING.rst
 recursive-include pretix_epay/locale *.po *.mo
+recursive-include tests *.py
