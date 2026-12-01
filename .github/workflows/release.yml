@@ -1,0 +1,87 @@
+name: Release
+
+# Push a tag "vX.Y.Z" matching pretix_epay.__version__ -- see
+# CONTRIBUTING.rst, "Releasing".
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify version & changelog
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Tag must match package version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(python -c "import pretix_epay; print(pretix_epay.__version__)")
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match pretix_epay.__version__ ($version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Changelog must have a dated entry
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: python .github/scripts/release_notes.py "$VERSION" > release-notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+
+  ci:
+    name: CI
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+
+  pypi:
+    name: Publish to PyPI
+    needs: [verify, ci]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pretix-epay/${{ needs.verify.outputs.version }}/
+    permissions:
+      # Trusted publishing (OIDC) -- no API token stored in GitHub.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: GitHub release
+    needs: [verify, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts/
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=()
+          if [[ "$TAG" =~ (a|b|rc)[0-9]+$ ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" artifacts/dist/* \
+            --verify-tag \
+            --title "$TAG" \
+            --notes-file artifacts/release-notes/release-notes.md \
+            "${flags[@]}"

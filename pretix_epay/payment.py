@@ -1,19 +1,34 @@
 import logging
 from collections import OrderedDict
+from decimal import Decimal
 
 import requests
 from django import forms
+from django.conf import settings
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
-
 from pretix.base.forms import SecretKeySettingsField
 from pretix.base.models import OrderPayment, OrderRefund
 from pretix.base.payment import BasePaymentProvider, PaymentException
-from pretix.helpers.urls import build_absolute_uri as build_global_uri
-from pretix.multidomain.urlreverse import build_absolute_uri
+
+try:
+    # Neuere pretix-Versionen haben die beiden build_absolute_uri()-Varianten
+    # umbenannt und markieren die alten Namen als deprecated.
+    from pretix.helpers.urls import mainreverse_absolute
+    from pretix.multidomain.urlreverse import eventreverse_absolute
+except ImportError:  # pretix < 2025
+    from pretix.helpers.urls import build_absolute_uri as mainreverse_absolute
+    from pretix.multidomain.urlreverse import build_absolute_uri as eventreverse_absolute
 
 logger = logging.getLogger("pretix_epay")
 
 API_BASE = "https://payments.epay.eu/public/api/v1"
+
+
+def _error_response_text(exc: requests.RequestException) -> str:
+    # Ohne Antwort (Timeout, DNS, ...) gibt es keinen Body zum Loggen.
+    response = getattr(exc, "response", None)
+    return response.text if response is not None else "(keine Antwort erhalten)"
 
 
 class EpayProvider(BasePaymentProvider):
@@ -30,7 +45,7 @@ class EpayProvider(BasePaymentProvider):
     # "TypeError: '<' not supported between instances of 'str' and
     # 'LazyI18nString'". Deshalb hier bewusst gettext_lazy + eine
     # mitgelieferte, fertig kompilierte locale/de/LC_MESSAGES/django.mo
-    # (siehe unten im Skript) statt LazyI18nString.
+    # statt LazyI18nString.
     verbose_name = _("epay.eu (card payment, Apple Pay, Google Pay)")
     # public_name: das ist der Name, den Kaeufer im Checkout tatsaechlich
     # sehen -- deshalb hier bewusst die konkreten Zahlarten nennen statt
@@ -88,11 +103,15 @@ class EpayProvider(BasePaymentProvider):
         # Weiterleitung zu epay.eu benoetigen, ist die Session immer gueltig.
         return True
 
-    def _amount_to_minor_units(self, payment: OrderPayment) -> int:
-        # Die meisten von epay.eu unterstützten Währungen haben 2 Nachkommastellen.
-        # Für Währungen mit 0 oder 3 Nachkommastellen (z. B. JPY, BHD) müsste man
-        # hier pretix.base.templatetags.money oder ISO 4217 exponent-Daten nutzen.
-        return int((payment.amount * 100).to_integral_value())
+    def _amount_to_minor_units(self, amount: Decimal) -> int:
+        # epay.eu erwartet Betraege in der kleinsten Waehrungseinheit. Die
+        # Anzahl der Nachkommastellen (z.B. 0 fuer JPY, sonst 2) kennt pretix
+        # bereits -- genauso rechnet pretix' eigenes Stripe-Plugin.
+        # Achtung: pretix fuehrt keine Waehrungen mit 3 Nachkommastellen
+        # (BHD, KWD, ...) und behandelt sie wie 2 -- siehe README,
+        # "Known limitations".
+        places = settings.CURRENCY_PLACES.get(self.event.currency, 2)
+        return int((amount * 10**places).to_integral_value())
 
     def _global_reference(self, payment: OrderPayment) -> str:
         # epay.eu validiert "reference" gegen die Regex ^[a-zA-Z0-9\-]{1,36}$
@@ -115,19 +134,19 @@ class EpayProvider(BasePaymentProvider):
 
         body = {
             "pointOfSaleId": self.settings.get("pos_id"),
-            "amount": self._amount_to_minor_units(payment),
+            "amount": self._amount_to_minor_units(payment.amount),
             "currency": event.currency,
             "reference": self._global_reference(payment),
-            "successUrl": build_absolute_uri(
+            "successUrl": eventreverse_absolute(
                 event, "plugins:pretix_epay:return", kwargs=return_kwargs
             ),
-            "failureUrl": build_absolute_uri(
+            "failureUrl": eventreverse_absolute(
                 event, "plugins:pretix_epay:return", kwargs=return_kwargs
             ),
             # Globale, event-unabhaengige URL -- ein einziger Webhook fuer
             # die gesamte Instanz, muss bei epay.eu nur EINMAL angelegt
             # werden, nicht pro Event.
-            "notificationUrl": build_global_uri("plugins:pretix_epay:webhook"),
+            "notificationUrl": mainreverse_absolute("plugins:pretix_epay:webhook"),
         }
 
         try:
@@ -147,18 +166,15 @@ class EpayProvider(BasePaymentProvider):
             # meist ein JSON mit genauem Grund (z.B. welches Feld ungueltig
             # war). Das loggen wir mit, sonst sieht man in den Logs nur
             # "422 Client Error" ohne jeden Hinweis auf die Ursache.
-            response_body = getattr(e, "response", None)
-            body_text = response_body.text if response_body is not None else "(keine Antwort erhalten)"
+            body_text = _error_response_text(e)
             logger.exception(
                 "epay.eu: could not create payment session. Sent body: %r. Response body: %s",
-                body, body_text,
+                body,
+                body_text,
             )
             raise PaymentException(
-                _(
-                    "We could not reach epay.eu to start your payment. Please "
-                    "try again in a moment."
-                )
-            )
+                _("We could not reach epay.eu to start your payment. Please try again in a moment.")
+            ) from e
 
         # Laut ePay-Doku (docs.epay.eu/js) liegt die Session-ID verschachtelt
         # unter "session.id", NICHT auf oberster Ebene als "id" oder
@@ -167,9 +183,7 @@ class EpayProvider(BasePaymentProvider):
         session_id = (data.get("session") or {}).get("id")
         if not session_id or "paymentWindowUrl" not in data:
             logger.error("epay.eu: unexpected response %r", data)
-            raise PaymentException(
-                _("epay.eu returned an unexpected response. Please try again.")
-            )
+            raise PaymentException(_("epay.eu returned an unexpected response. Please try again."))
 
         payment.info_data = {"session_id": session_id, "state": "CREATED"}
         payment.save(update_fields=["info"])
@@ -177,18 +191,19 @@ class EpayProvider(BasePaymentProvider):
         return data["paymentWindowUrl"]
 
     def payment_pending_render(self, request, payment: OrderPayment) -> str:
-        return _(
-            "We are waiting for confirmation from epay.eu. This can "
-            "take a few moments."
-        )
+        return _("We are waiting for confirmation from epay.eu. This can take a few moments.")
 
     def payment_control_render(self, request, payment: OrderPayment) -> str:
         info = payment.info_data or {}
-        return (
-            "<dl class='dl-horizontal'>"
-            f"<dt>{_('epay.eu session')}</dt><dd>{info.get('session_id', '–')}</dd>"
-            f"<dt>{_('Status')}</dt><dd>{info.get('state', '–')}</dd>"
-            "</dl>"
+        # format_html escaped alle Werte -- session_id und state stammen aus
+        # dem Webhook-Payload und duerfen nicht ungeprueft als HTML im
+        # Backend landen.
+        return format_html(
+            "<dl class='dl-horizontal'><dt>{}</dt><dd>{}</dd><dt>{}</dt><dd>{}</dd></dl>",
+            _("epay.eu session"),
+            info.get("session_id", "–"),
+            _("Status"),
+            info.get("state", "–"),
         )
 
     def matching_id(self, payment: OrderPayment):
@@ -218,7 +233,7 @@ class EpayProvider(BasePaymentProvider):
         try:
             resp = requests.post(
                 f"{API_BASE}/transactions/{transaction_id}/refund",
-                json={"amount": self._amount_to_minor_units(refund)},
+                json={"amount": self._amount_to_minor_units(refund.amount)},
                 headers={
                     "Authorization": f"Bearer {self.settings.get('api_key')}",
                     "Idempotency-Key": str(refund.pk),
@@ -227,13 +242,20 @@ class EpayProvider(BasePaymentProvider):
             )
             resp.raise_for_status()
         except requests.RequestException as e:
-            response_body = getattr(e, "response", None)
-            body_text = response_body.text if response_body is not None else "(keine Antwort erhalten)"
+            body_text = _error_response_text(e)
             logger.exception(
                 "epay.eu: refund failed for transaction_id=%s. Response body: %s",
-                transaction_id, body_text,
+                transaction_id,
+                body_text,
             )
-            raise PaymentException(_("The refund could not be processed by epay.eu."))
+            raise PaymentException(_("The refund could not be processed by epay.eu.")) from e
 
-        refund.info_data = resp.json()
+        # Ab hier hat epay.eu den Refund bereits akzeptiert. Eine leere oder
+        # nicht-JSON-Antwort darf deshalb auf keinen Fall mehr zu einer
+        # Exception fuehren -- sonst bliebe der Refund in pretix offen,
+        # obwohl das Geld schon zurueckgebucht ist.
+        try:
+            refund.info_data = resp.json()
+        except ValueError:
+            refund.info_data = {"response": resp.text}
         refund.done()

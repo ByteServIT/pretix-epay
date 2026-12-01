@@ -1,0 +1,27 @@
+# Development/test environment: pretix + this plugin (editable) + dev tools.
+# Not meant for production -- see README.rst for deploying the plugin.
+#
+#   docker compose -f compose.dev.yaml run --rm dev pytest
+#
+# Build against a specific pretix version (e.g. the oldest supported one):
+#
+#   PRETIX_VERSION="2024.5.*" docker compose -f compose.dev.yaml build
+#
+# Keep PYTHON_VERSION in line with the CI matrix (.github/workflows/ci.yml).
+ARG PYTHON_VERSION=3.12
+FROM python:${PYTHON_VERSION}
+
+# gettext: makemessages / msgfmt for translations
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gettext \
+    && rm -rf /var/lib/apt/lists/*
+
+# pretix is installed first and separately: it is by far the slowest layer
+# and only changes when PRETIX_VERSION changes. Empty = latest release.
+ARG PRETIX_VERSION=""
+RUN pip install --no-cache-dir "pretix${PRETIX_VERSION:+==${PRETIX_VERSION}}"
+
+WORKDIR /src
+COPY . /src
+RUN pip install --no-cache-dir -e ".[dev]" \
+    && git config --global --add safe.directory /src

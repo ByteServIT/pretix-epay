@@ -12,3 +12,4 @@ Changelog
 * Refunds can be triggered directly from the pretix backend
   (uses the epay.eu transaction refund endpoint).
 * German and English translations included.
+* Requires pretix 2024.5.0 or newer.

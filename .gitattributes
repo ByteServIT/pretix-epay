@@ -1,0 +1,4 @@
+# LF everywhere (also on Windows checkouts), so files mounted into the Linux
+# dev container and built into release artifacts are byte-identical to CI.
+* text=auto eol=lf
+*.mo binary
