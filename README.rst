@@ -98,12 +98,15 @@ custom image on top of it instead:
    FROM pretix/standalone:stable
 
    USER root
-   COPY pretix-epay /pretix-epay
-   RUN pip3 install /pretix-epay && \
+   RUN pip3 install pretix-epay && \
        rm -rf ~/.cache/pip
 
    USER pretixuser
    RUN cd /pretix/src && make production
+
+(To build from a local checkout instead, replace the ``pip3 install``
+step with ``COPY pretix-epay /pretix-epay`` and
+``RUN pip3 install /pretix-epay``.)
 
 Point your ``pretix`` and ``cron`` (or whichever service runs the
 scheduled ``pretix cron`` job) services in ``docker-compose.yml`` at
